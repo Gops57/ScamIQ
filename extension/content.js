@@ -1,0 +1,111 @@
+(() => {
+  const visibleText = document.body ? document.body.innerText.trim() : "";
+
+  const anchors = Array.from(document.querySelectorAll("a[href]"));
+  const links = [];
+  const flaggedLinks = [];
+
+  for (const anchor of anchors) {
+    const href = anchor.href;
+    if (!href) continue;
+
+    links.push(href);
+
+    if (typeof analyzeUrl === "function") {
+      const analysis = analyzeUrl(href);
+      if (analysis.suspicious) {
+        flaggedLinks.push(analysis);
+        anchor.classList.add("scamiq-flagged");
+      }
+    }
+  }
+
+  const risk = typeof assessRisk === "function"
+    ? assessRisk(flaggedLinks, visibleText)
+    : { score: 0, level: "Low", reasons: [], tips: [] };
+
+  if ((risk.score >= 30 || flaggedLinks.length > 0) && document.body) {
+    const existingBanner = document.getElementById("scamiq-warning-banner");
+    if (existingBanner) {
+      existingBanner.remove();
+    }
+
+    const banner = document.createElement("div");
+    banner.id = "scamiq-warning-banner";
+    banner.className = "scamiq-banner";
+    banner.setAttribute("role", "alert");
+
+    const content = document.createElement("div");
+    content.className = "scamiq-banner-content";
+
+    const headerRow = document.createElement("div");
+    headerRow.className = "scamiq-banner-header";
+
+    const message = document.createElement("span");
+    message.className = "scamiq-banner-text";
+    const count = flaggedLinks.length;
+    message.textContent = `ScamIQ Warning: ${count} suspicious ${count === 1 ? "link" : "links"} detected`;
+
+    const levelBadge = document.createElement("span");
+    const levelClass = `scamiq-level-${risk.level.toLowerCase()}`;
+    levelBadge.className = `scamiq-level-badge ${levelClass}`;
+    levelBadge.textContent = `Risk: ${risk.score}/100 (${risk.level})`;
+
+    headerRow.appendChild(message);
+    headerRow.appendChild(levelBadge);
+    content.appendChild(headerRow);
+
+    if (risk.reasons.length > 0) {
+      const reasonsList = document.createElement("ul");
+      reasonsList.className = "scamiq-reasons";
+      for (const reason of risk.reasons.slice(0, 3)) {
+        const item = document.createElement("li");
+        item.textContent = reason;
+        reasonsList.appendChild(item);
+      }
+      content.appendChild(reasonsList);
+    }
+
+    if (risk.tips.length > 0) {
+      const tipEl = document.createElement("div");
+      tipEl.className = "scamiq-tip";
+      tipEl.textContent = `Tip: ${risk.tips[0]}`;
+      content.appendChild(tipEl);
+    }
+
+    const dismissBtn = document.createElement("button");
+    dismissBtn.type = "button";
+    dismissBtn.className = "scamiq-dismiss";
+    dismissBtn.textContent = "Dismiss";
+    dismissBtn.addEventListener("click", () => {
+      banner.remove();
+    });
+
+    banner.appendChild(content);
+    banner.appendChild(dismissBtn);
+    document.body.prepend(banner);
+  }
+
+  const payload = {
+    url: window.location.href,
+    title: document.title,
+    visibleText,
+    links,
+    flaggedLinks,
+    risk
+  };
+
+  chrome.runtime.sendMessage(
+    {
+      type: "PAGE_DATA",
+      payload
+    },
+    (response) => {
+      if (chrome.runtime.lastError) {
+        console.error("Failed to send page payload:", chrome.runtime.lastError.message);
+        return;
+      }
+      console.log("Page payload acknowledged by background:", response);
+    }
+  );
+})();
