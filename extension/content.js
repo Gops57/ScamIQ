@@ -36,6 +36,7 @@
     let insertAfter = scoreEl;
     if (Array.isArray(mlResult.top_terms) && mlResult.top_terms.length > 0) {
       const termsEl = document.createElement("div");
+      termsEl.className = "scamiq-key-terms";
       termsEl.textContent = `Key terms: ${mlResult.top_terms.join(", ")}`;
       content.insertBefore(termsEl, insertAfter.nextSibling);
       insertAfter = termsEl;
@@ -46,16 +47,53 @@
         (phrase) => typeof phrase === "string"
       );
       const regionalEl = document.createElement("div");
+      regionalEl.className = "scamiq-regional";
       regionalEl.textContent = `Regional scam phrases: ${matchedPhrases.length}`;
       content.insertBefore(regionalEl, insertAfter.nextSibling);
       insertAfter = regionalEl;
 
       if (matchedPhrases.length > 0) {
         const phrasesEl = document.createElement("div");
+        phrasesEl.className = "scamiq-regional-matches";
         phrasesEl.textContent = `Matched phrases: ${matchedPhrases.slice(0, 3).join(", ")}`;
         content.insertBefore(phrasesEl, insertAfter.nextSibling);
       }
     }
+  }
+
+  function appendThreatDetails(content, maliciousCount) {
+    const existingThreatEl = content.querySelector(".scamiq-threat-intel");
+    if (existingThreatEl) {
+      existingThreatEl.remove();
+    }
+    if (maliciousCount <= 0) {
+      return;
+    }
+
+    const threatEl = document.createElement("div");
+    threatEl.className = "scamiq-threat-intel";
+    threatEl.textContent = `Threat intel matches: ${maliciousCount}`;
+
+    const regionalMatchesEl = content.querySelector(".scamiq-regional-matches");
+    if (regionalMatchesEl) {
+      content.insertBefore(threatEl, regionalMatchesEl.nextSibling);
+      return;
+    }
+
+    const regionalEl = content.querySelector(".scamiq-regional");
+    if (regionalEl) {
+      content.insertBefore(threatEl, regionalEl.nextSibling);
+      return;
+    }
+
+    const keyTermsEl = content.querySelector(".scamiq-key-terms");
+    if (keyTermsEl) {
+      content.insertBefore(threatEl, keyTermsEl.nextSibling);
+      return;
+    }
+
+    const headerRow = content.querySelector(".scamiq-banner-header");
+    content.insertBefore(threatEl, headerRow.nextSibling);
   }
 
   function showWarningBanner(flaggedLinks, risk, mlResult, ruleRisk = risk) {
@@ -170,33 +208,78 @@
             ? response.regional_hits.filter((phrase) => typeof phrase === "string")
             : [];
           const regionalPoints = Math.min(20, 10 * regionalHits.length);
-          const finalScore = Math.min(
-            100,
-            Math.round(
-              risk.score * 0.6 +
-              Number(response.ml_score) * 100 * 0.4 +
-              regionalPoints
-            )
-          );
-          const finalLevel = finalScore >= 60 ? "High" : finalScore >= 30 ? "Medium" : "Low";
-          const finalRisk = { ...risk, score: finalScore, level: finalLevel };
-          const existingBanner = document.getElementById("scamiq-warning-banner");
-          if (existingBanner) {
-            const content = existingBanner.querySelector(".scamiq-banner-content");
-            if (content) {
-              let levelBadge = content.querySelector(".scamiq-level-badge");
-              if (!levelBadge) {
-                levelBadge = document.createElement("span");
-                levelBadge.className = "scamiq-level-badge";
-                content.querySelector(".scamiq-banner-header").appendChild(levelBadge);
+
+          const updateFinalResult = (threatPoints, maliciousCount, updateDetails = true) => {
+            const finalScore = Math.min(
+              100,
+              Math.round(
+                risk.score * 0.6 +
+                Number(response.ml_score) * 100 * 0.4 +
+                regionalPoints +
+                threatPoints
+              )
+            );
+            const finalLevel = finalScore >= 60 ? "High" : finalScore >= 30 ? "Medium" : "Low";
+            const finalRisk = { ...risk, score: finalScore, level: finalLevel };
+            const existingBanner = document.getElementById("scamiq-warning-banner");
+            if (existingBanner) {
+              const content = existingBanner.querySelector(".scamiq-banner-content");
+              if (content) {
+                let levelBadge = content.querySelector(".scamiq-level-badge");
+                if (!levelBadge) {
+                  levelBadge = document.createElement("span");
+                  levelBadge.className = "scamiq-level-badge";
+                  content.querySelector(".scamiq-banner-header").appendChild(levelBadge);
+                }
+                levelBadge.className = `scamiq-level-badge scamiq-level-${finalLevel.toLowerCase()}`;
+                levelBadge.textContent = `Risk: ${finalScore}/100 (${finalLevel})`;
+                if (updateDetails) {
+                  appendMlDetails(content, response);
+                }
+                appendThreatDetails(content, maliciousCount);
               }
-              levelBadge.className = `scamiq-level-badge scamiq-level-${finalLevel.toLowerCase()}`;
-              levelBadge.textContent = `Risk: ${finalScore}/100 (${finalLevel})`;
-              appendMlDetails(content, response);
+            } else {
+              showWarningBanner(flaggedLinks, finalRisk, response, risk);
+              if (maliciousCount > 0) {
+                const banner = document.getElementById("scamiq-warning-banner");
+                const content = banner && banner.querySelector(".scamiq-banner-content");
+                if (content) {
+                  appendThreatDetails(content, maliciousCount);
+                }
+              }
             }
-          } else {
-            showWarningBanner(flaggedLinks, finalRisk, response, risk);
-          }
+          };
+
+          updateFinalResult(0, 0);
+
+          const urls = flaggedLinks
+            .map((link) => link && link.href)
+            .filter((url) => typeof url === "string")
+            .slice(0, 50);
+
+          chrome.runtime.sendMessage(
+            {
+              type: "CHECK_THREATS",
+              urls
+            },
+            (threatResponse) => {
+              if (chrome.runtime.lastError || requestId !== latestAnalysisRequest) {
+                return;
+              }
+              if (!threatResponse || threatResponse.error) {
+                return;
+              }
+
+              const results = Array.isArray(threatResponse.results)
+                ? threatResponse.results
+                : [];
+              const maliciousCount = results.filter((result) =>
+                result && result.malicious === true
+              ).length;
+              const threatPoints = Math.min(30, 15 * maliciousCount);
+              updateFinalResult(threatPoints, maliciousCount, false);
+            }
+          );
         }
       }
     );
