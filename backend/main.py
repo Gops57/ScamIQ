@@ -5,6 +5,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+try:
+    from .regional import detect_script, regional_hits
+except ImportError:
+    from regional import detect_script, regional_hits
+
 
 BASE_DIR = Path(__file__).parent
 TFIDF_PATH = BASE_DIR / "model" / "tfidf.joblib"
@@ -64,6 +69,8 @@ def analyze(request: AnalyzeRequest):
         "ml_score": ml_score,
         "label": label,
         "top_terms": top_terms,
+        "language": detect_script(text),
+        "regional_hits": regional_hits(text),
     }
 
 
