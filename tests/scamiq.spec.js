@@ -72,9 +72,9 @@ test("ScamIQ flags suspicious links and dismisses the warning", async () => {
 
   const banner = page.locator(".scamiq-banner");
   await expect(banner).toBeVisible();
-  await expect(banner).toContainText(/6\s+suspicious/i);
+  await expect(banner).toContainText(/7\s+suspicious/i);
 
-  await expect(page.locator(".scamiq-flagged")).toHaveCount(6);
+  await expect(page.locator(".scamiq-flagged")).toHaveCount(7);
 
   await expect(page.locator(".scamiq-level-badge")).toContainText("High");
 

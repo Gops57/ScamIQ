@@ -51,7 +51,12 @@ function assessRisk(flaggedLinks = [], visibleText = "") {
     for (const link of flaggedLinks) {
       const flags = Array.isArray(link?.flags) ? link.flags : [];
       for (const flag of flags) {
-        if (Object.prototype.hasOwnProperty.call(FLAG_POINTS, flag)) {
+        const isBrandImpersonation = typeof flag === "string" &&
+          flag.startsWith("brand impersonation:");
+        if (isBrandImpersonation) {
+          rawLinkScore += 25;
+          flagCounts[flag] = (flagCounts[flag] || 0) + 1;
+        } else if (Object.prototype.hasOwnProperty.call(FLAG_POINTS, flag)) {
           rawLinkScore += FLAG_POINTS[flag];
           flagCounts[flag] = (flagCounts[flag] || 0) + 1;
         }

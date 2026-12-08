@@ -49,6 +49,32 @@ function analyzeUrl(href) {
       flags.push("url_shortener");
     }
 
+    // 8. Brand impersonation
+    const brands = [
+      { name: "paypal", domains: ["paypal.com"] },
+      { name: "google", domains: ["google.com"] },
+      { name: "microsoft", domains: ["microsoft.com"] },
+      { name: "amazon", domains: ["amazon.com"] },
+      { name: "apple", domains: ["apple.com"] },
+      { name: "netflix", domains: ["netflix.com"] },
+      { name: "hdfc", domains: ["hdfc.com", "hdfcbank.com"] },
+      { name: "sbi", domains: ["onlinesbi.sbi", "sbi.co.in"] },
+      { name: "icici", domains: ["icicibank.com"] },
+      { name: "paytm", domains: ["paytm.com"] },
+      { name: "phonepe", domains: ["phonepe.com"] }
+    ];
+    for (const brand of brands) {
+      if (!hostname.includes(brand.name)) {
+        continue;
+      }
+      const isOfficial = brand.domains.some(
+        (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
+      );
+      if (!isOfficial) {
+        flags.push(`brand impersonation: ${brand.name}`);
+      }
+    }
+
     // 8. Suspicious TLDs
     const suspiciousTlds = [".zip", ".top", ".xyz", ".click", ".tk"];
     if (suspiciousTlds.some((tld) => hostname.endsWith(tld))) {
