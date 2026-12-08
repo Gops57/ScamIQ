@@ -22,8 +22,26 @@
     return { links, flaggedLinks };
   }
 
-  function showWarningBanner(flaggedLinks, risk, mlResult) {
-    const hasRuleWarning = risk.score >= 30 || flaggedLinks.length > 0;
+  function appendMlDetails(content, mlResult) {
+    const headerRow = content.querySelector(".scamiq-banner-header");
+    const hasMlResult = mlResult && Object.prototype.hasOwnProperty.call(mlResult, "ml_score");
+    if (!hasMlResult || !headerRow) {
+      return;
+    }
+
+    const scoreEl = document.createElement("div");
+    scoreEl.textContent = `ML spam probability: ${Math.round(Number(mlResult.ml_score) * 100)}%`;
+    content.insertBefore(scoreEl, headerRow.nextSibling);
+
+    if (Array.isArray(mlResult.top_terms) && mlResult.top_terms.length > 0) {
+      const termsEl = document.createElement("div");
+      termsEl.textContent = `Key terms: ${mlResult.top_terms.join(", ")}`;
+      content.insertBefore(termsEl, scoreEl.nextSibling);
+    }
+  }
+
+  function showWarningBanner(flaggedLinks, risk, mlResult, ruleRisk = risk) {
+    const hasRuleWarning = ruleRisk.score >= 30 || flaggedLinks.length > 0;
     const hasMlResult = mlResult && Object.prototype.hasOwnProperty.call(mlResult, "ml_score");
     if ((!hasRuleWarning && !hasMlResult) || !document.body) {
       return;
@@ -51,22 +69,28 @@
       const count = flaggedLinks.length;
       message.textContent = `ScamIQ Warning: ${count} suspicious ${count === 1 ? "link" : "links"} detected`;
       headerRow.appendChild(message);
+    } else {
+      message.textContent = "ScamIQ Analysis";
+      headerRow.appendChild(message);
+    }
 
+    if (hasRuleWarning || hasMlResult) {
       const levelBadge = document.createElement("span");
       const levelClass = `scamiq-level-${risk.level.toLowerCase()}`;
       levelBadge.className = `scamiq-level-badge ${levelClass}`;
       levelBadge.textContent = `Risk: ${risk.score}/100 (${risk.level})`;
       headerRow.appendChild(levelBadge);
-    } else {
-      message.textContent = "ScamIQ Analysis";
-      headerRow.appendChild(message);
     }
     content.appendChild(headerRow);
 
-    if (hasRuleWarning && risk.reasons.length > 0) {
+    if (hasMlResult) {
+      appendMlDetails(content, mlResult);
+    }
+
+    if (hasRuleWarning && ruleRisk.reasons.length > 0) {
       const reasonsList = document.createElement("ul");
       reasonsList.className = "scamiq-reasons";
-      for (const reason of risk.reasons.slice(0, 3)) {
+      for (const reason of ruleRisk.reasons.slice(0, 3)) {
         const item = document.createElement("li");
         item.textContent = reason;
         reasonsList.appendChild(item);
@@ -74,23 +98,11 @@
       content.appendChild(reasonsList);
     }
 
-    if (hasRuleWarning && risk.tips.length > 0) {
+    if (hasRuleWarning && ruleRisk.tips.length > 0) {
       const tipEl = document.createElement("div");
       tipEl.className = "scamiq-tip";
-      tipEl.textContent = `Tip: ${risk.tips[0]}`;
+      tipEl.textContent = `Tip: ${ruleRisk.tips[0]}`;
       content.appendChild(tipEl);
-    }
-
-    if (hasMlResult) {
-      const scoreEl = document.createElement("div");
-      scoreEl.textContent = `ML spam probability: ${Math.round(Number(mlResult.ml_score) * 100)}%`;
-      content.appendChild(scoreEl);
-
-      if (Array.isArray(mlResult.top_terms) && mlResult.top_terms.length > 0) {
-        const termsEl = document.createElement("div");
-        termsEl.textContent = `Key terms: ${mlResult.top_terms.join(", ")}`;
-        content.appendChild(termsEl);
-      }
     }
 
     const dismissBtn = document.createElement("button");
@@ -136,22 +148,28 @@
           return;
         }
         if (response && !response.error && Object.prototype.hasOwnProperty.call(response, "ml_score")) {
+          const finalScore = Math.min(
+            100,
+            Math.round(risk.score * 0.6 + Number(response.ml_score) * 100 * 0.4)
+          );
+          const finalLevel = finalScore >= 60 ? "High" : finalScore >= 30 ? "Medium" : "Low";
+          const finalRisk = { ...risk, score: finalScore, level: finalLevel };
           const existingBanner = document.getElementById("scamiq-warning-banner");
           if (existingBanner) {
             const content = existingBanner.querySelector(".scamiq-banner-content");
             if (content) {
-              const scoreEl = document.createElement("div");
-              scoreEl.textContent = `ML spam probability: ${Math.round(Number(response.ml_score) * 100)}%`;
-              content.appendChild(scoreEl);
-
-              if (Array.isArray(response.top_terms) && response.top_terms.length > 0) {
-                const termsEl = document.createElement("div");
-                termsEl.textContent = `Key terms: ${response.top_terms.join(", ")}`;
-                content.appendChild(termsEl);
+              let levelBadge = content.querySelector(".scamiq-level-badge");
+              if (!levelBadge) {
+                levelBadge = document.createElement("span");
+                levelBadge.className = "scamiq-level-badge";
+                content.querySelector(".scamiq-banner-header").appendChild(levelBadge);
               }
+              levelBadge.className = `scamiq-level-badge scamiq-level-${finalLevel.toLowerCase()}`;
+              levelBadge.textContent = `Risk: ${finalScore}/100 (${finalLevel})`;
+              appendMlDetails(content, response);
             }
           } else {
-            showWarningBanner(flaggedLinks, risk, response);
+            showWarningBanner(flaggedLinks, finalRisk, response, risk);
           }
         }
       }
