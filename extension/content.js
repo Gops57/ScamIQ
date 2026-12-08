@@ -1,30 +1,32 @@
 (() => {
-  const visibleText = document.body ? document.body.innerText.trim() : "";
+  function analyzeAnchors(root) {
+    const anchors = Array.from(root.querySelectorAll("a[href]"));
+    const links = [];
+    const flaggedLinks = [];
 
-  const anchors = Array.from(document.querySelectorAll("a[href]"));
-  const links = [];
-  const flaggedLinks = [];
+    for (const anchor of anchors) {
+      const href = anchor.href;
+      if (!href) continue;
 
-  for (const anchor of anchors) {
-    const href = anchor.href;
-    if (!href) continue;
+      links.push(href);
 
-    links.push(href);
-
-    if (typeof analyzeUrl === "function") {
-      const analysis = analyzeUrl(href);
-      if (analysis.suspicious) {
-        flaggedLinks.push(analysis);
-        anchor.classList.add("scamiq-flagged");
+      if (typeof analyzeUrl === "function") {
+        const analysis = analyzeUrl(href);
+        if (analysis.suspicious) {
+          flaggedLinks.push(analysis);
+          anchor.classList.add("scamiq-flagged");
+        }
       }
     }
+
+    return { links, flaggedLinks };
   }
 
-  const risk = typeof assessRisk === "function"
-    ? assessRisk(flaggedLinks, visibleText)
-    : { score: 0, level: "Low", reasons: [], tips: [] };
+  function showWarningBanner(flaggedLinks, risk) {
+    if (!(risk.score >= 30 || flaggedLinks.length > 0) || !document.body) {
+      return;
+    }
 
-  if ((risk.score >= 30 || flaggedLinks.length > 0) && document.body) {
     const existingBanner = document.getElementById("scamiq-warning-banner");
     if (existingBanner) {
       existingBanner.remove();
@@ -86,26 +88,116 @@
     document.body.prepend(banner);
   }
 
-  const payload = {
-    url: window.location.href,
-    title: document.title,
-    visibleText,
-    links,
-    flaggedLinks,
-    risk
-  };
+  function sendPageData(payload) {
+    chrome.runtime.sendMessage(
+      {
+        type: "PAGE_DATA",
+        payload
+      },
+      (response) => {
+        if (chrome.runtime.lastError) {
+          console.error("Failed to send page payload:", chrome.runtime.lastError.message);
+          return;
+        }
+        console.log("Page payload acknowledged by background:", response);
+      }
+    );
+  }
 
-  chrome.runtime.sendMessage(
-    {
-      type: "PAGE_DATA",
-      payload
-    },
-    (response) => {
-      if (chrome.runtime.lastError) {
-        console.error("Failed to send page payload:", chrome.runtime.lastError.message);
+  function runGenericExtraction() {
+    const visibleText = document.body ? document.body.innerText.trim() : "";
+    const { links, flaggedLinks } = analyzeAnchors(document);
+
+    const risk = typeof assessRisk === "function"
+      ? assessRisk(flaggedLinks, visibleText)
+      : { score: 0, level: "Low", reasons: [], tips: [] };
+
+    showWarningBanner(flaggedLinks, risk);
+
+    sendPageData({
+      url: window.location.href,
+      title: document.title,
+      visibleText,
+      links,
+      flaggedLinks,
+      risk
+    });
+  }
+
+  function setupGmailObserver() {
+    if (!document.body) return;
+
+    let debounceTimer = null;
+    let lastMessageSignature = "";
+
+    function inspectOpenGmailMessage() {
+      const bodyCandidates = Array.from(document.querySelectorAll("div.a3s"));
+      const bodyEl = bodyCandidates.find((el) => el.offsetParent !== null) || bodyCandidates[0];
+      if (!bodyEl) return;
+
+      const subjectEl = document.querySelector("h2.hP");
+      const subject = subjectEl && subjectEl.textContent ? subjectEl.textContent.trim() : "";
+
+      const senderEl = document.querySelector("span.gD");
+      const sender = senderEl
+        ? (senderEl.getAttribute("email") || (senderEl.textContent ? senderEl.textContent.trim() : ""))
+        : "";
+
+      const rawBodyText = bodyEl.innerText ? bodyEl.innerText.trim() : "";
+      const visibleText = rawBodyText.slice(0, 5000);
+
+      const signature = `${subject}\n${sender}\n${visibleText.slice(0, 200)}`;
+      if (signature === lastMessageSignature) {
         return;
       }
-      console.log("Page payload acknowledged by background:", response);
+      lastMessageSignature = signature;
+
+      const { links, flaggedLinks } = analyzeAnchors(bodyEl);
+
+      const risk = typeof assessRisk === "function"
+        ? assessRisk(flaggedLinks, visibleText)
+        : { score: 0, level: "Low", reasons: [], tips: [] };
+
+      showWarningBanner(flaggedLinks, risk);
+
+      sendPageData({
+        url: window.location.href,
+        title: document.title,
+        visibleText,
+        links,
+        flaggedLinks,
+        risk,
+        source: "gmail",
+        subject,
+        sender
+      });
     }
-  );
+
+    function scheduleInspection() {
+      if (debounceTimer !== null) {
+        clearTimeout(debounceTimer);
+      }
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        inspectOpenGmailMessage();
+      }, 800);
+    }
+
+    const observer = new MutationObserver(() => {
+      scheduleInspection();
+    });
+
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true
+    });
+
+    scheduleInspection();
+  }
+
+  if (window.location.hostname === "mail.google.com") {
+    setupGmailObserver();
+  } else {
+    runGenericExtraction();
+  }
 })();
