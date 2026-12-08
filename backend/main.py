@@ -1,7 +1,9 @@
 from pathlib import Path
+import re
 
 import joblib
 from fastapi import FastAPI
+from fastapi import HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -14,6 +16,11 @@ try:
     from .threat_intel import check_urls
 except ImportError:
     from threat_intel import check_urls
+
+try:
+    from .storage import list_history, save_analysis, save_feedback
+except ImportError:
+    from storage import list_history, save_analysis, save_feedback
 
 
 BASE_DIR = Path(__file__).parent
@@ -30,6 +37,11 @@ class AnalyzeRequest(BaseModel):
 
 class ThreatIntelRequest(BaseModel):
     urls: list[str]
+
+
+class FeedbackRequest(BaseModel):
+    analysis_id: int
+    correct_label: str
 
 
 app = FastAPI()
@@ -74,13 +86,17 @@ def analyze(request: AnalyzeRequest):
         if len(term) >= 3 and not term.isdigit() and term.lower() not in excluded_terms
     ][:5]
 
-    return {
+    language = detect_script(text)
+    response = {
         "ml_score": ml_score,
         "label": label,
         "top_terms": top_terms,
-        "language": detect_script(text),
+        "language": language,
         "regional_hits": regional_hits(text),
     }
+    url_count = len(re.findall(r"https?://[^\s]+", text))
+    save_analysis("web", ml_score, label, language, url_count)
+    return response
 
 
 @app.get("/health")
@@ -91,3 +107,17 @@ def health():
 @app.post("/threat-intel")
 def threat_intel(request: ThreatIntelRequest):
     return {"results": check_urls(request.urls)}
+
+
+@app.get("/history")
+def history(limit: int = 20):
+    limit = max(1, min(100, limit))
+    return {"items": list_history(limit)}
+
+
+@app.post("/feedback")
+def feedback(request: FeedbackRequest):
+    if request.correct_label not in ("spam", "ham"):
+        raise HTTPException(status_code=400, detail="correct_label must be spam or ham")
+    save_feedback(request.analysis_id, request.correct_label)
+    return {"status": "saved"}
