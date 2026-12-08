@@ -1,3 +1,6 @@
+import unicodedata
+
+
 REGIONAL_SCAM_PHRASES = {
     "hindi": [
         "your account will be blocked",
@@ -10,6 +13,8 @@ REGIONAL_SCAM_PHRASES = {
         "क्लिक करें",
         "ओटीपी शेयर",
         "इनाम",
+        "खाता ब्लॉक",
+        "अभी क्लिक",
     ],
     "tamil": [
         "your account will be blocked",
@@ -90,17 +95,28 @@ def detect_script(text):
 
 
 def regional_hits(text):
-    lowered = text.lower()
+    def normalize(text):
+        normalized = unicodedata.normalize("NFC", text)
+        return "".join(
+            char.lower()
+            if "LATIN" in unicodedata.name(char, "")
+            else char
+            for char in normalized
+        )
+
+    normalized_text = normalize(text)
     language = detect_script(text)
     matches = []
 
     if language != "none":
         for phrase in REGIONAL_SCAM_PHRASES[language]:
-            if phrase in lowered and phrase not in matches:
+            normalized_phrase = normalize(phrase)
+            if normalized_phrase in normalized_text and phrase not in matches:
                 matches.append(phrase)
 
     for phrase in REGIONAL_SCAM_PHRASES["code_mixed"]:
-        if phrase in lowered and phrase not in matches:
+        normalized_phrase = normalize(phrase)
+        if normalized_phrase in normalized_text and phrase not in matches:
             matches.append(phrase)
 
     return matches
