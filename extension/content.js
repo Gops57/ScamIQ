@@ -22,8 +22,10 @@
     return { links, flaggedLinks };
   }
 
-  function showWarningBanner(flaggedLinks, risk) {
-    if (!(risk.score >= 30 || flaggedLinks.length > 0) || !document.body) {
+  function showWarningBanner(flaggedLinks, risk, mlResult) {
+    const hasRuleWarning = risk.score >= 30 || flaggedLinks.length > 0;
+    const hasMlResult = mlResult && Object.prototype.hasOwnProperty.call(mlResult, "ml_score");
+    if ((!hasRuleWarning && !hasMlResult) || !document.body) {
       return;
     }
 
@@ -45,19 +47,23 @@
 
     const message = document.createElement("span");
     message.className = "scamiq-banner-text";
-    const count = flaggedLinks.length;
-    message.textContent = `ScamIQ Warning: ${count} suspicious ${count === 1 ? "link" : "links"} detected`;
+    if (hasRuleWarning) {
+      const count = flaggedLinks.length;
+      message.textContent = `ScamIQ Warning: ${count} suspicious ${count === 1 ? "link" : "links"} detected`;
+      headerRow.appendChild(message);
 
-    const levelBadge = document.createElement("span");
-    const levelClass = `scamiq-level-${risk.level.toLowerCase()}`;
-    levelBadge.className = `scamiq-level-badge ${levelClass}`;
-    levelBadge.textContent = `Risk: ${risk.score}/100 (${risk.level})`;
-
-    headerRow.appendChild(message);
-    headerRow.appendChild(levelBadge);
+      const levelBadge = document.createElement("span");
+      const levelClass = `scamiq-level-${risk.level.toLowerCase()}`;
+      levelBadge.className = `scamiq-level-badge ${levelClass}`;
+      levelBadge.textContent = `Risk: ${risk.score}/100 (${risk.level})`;
+      headerRow.appendChild(levelBadge);
+    } else {
+      message.textContent = "ScamIQ Analysis";
+      headerRow.appendChild(message);
+    }
     content.appendChild(headerRow);
 
-    if (risk.reasons.length > 0) {
+    if (hasRuleWarning && risk.reasons.length > 0) {
       const reasonsList = document.createElement("ul");
       reasonsList.className = "scamiq-reasons";
       for (const reason of risk.reasons.slice(0, 3)) {
@@ -68,11 +74,23 @@
       content.appendChild(reasonsList);
     }
 
-    if (risk.tips.length > 0) {
+    if (hasRuleWarning && risk.tips.length > 0) {
       const tipEl = document.createElement("div");
       tipEl.className = "scamiq-tip";
       tipEl.textContent = `Tip: ${risk.tips[0]}`;
       content.appendChild(tipEl);
+    }
+
+    if (hasMlResult) {
+      const scoreEl = document.createElement("div");
+      scoreEl.textContent = `ML spam probability: ${Math.round(Number(mlResult.ml_score) * 100)}%`;
+      content.appendChild(scoreEl);
+
+      if (Array.isArray(mlResult.top_terms) && mlResult.top_terms.length > 0) {
+        const termsEl = document.createElement("div");
+        termsEl.textContent = `Key terms: ${mlResult.top_terms.join(", ")}`;
+        content.appendChild(termsEl);
+      }
     }
 
     const dismissBtn = document.createElement("button");
@@ -104,6 +122,42 @@
     );
   }
 
+  let latestAnalysisRequest = 0;
+
+  function analyzeText(visibleText, flaggedLinks, risk) {
+    const requestId = ++latestAnalysisRequest;
+    chrome.runtime.sendMessage(
+      {
+        type: "ANALYZE_TEXT",
+        text: visibleText
+      },
+      (response) => {
+        if (chrome.runtime.lastError || requestId !== latestAnalysisRequest) {
+          return;
+        }
+        if (response && !response.error && Object.prototype.hasOwnProperty.call(response, "ml_score")) {
+          const existingBanner = document.getElementById("scamiq-warning-banner");
+          if (existingBanner) {
+            const content = existingBanner.querySelector(".scamiq-banner-content");
+            if (content) {
+              const scoreEl = document.createElement("div");
+              scoreEl.textContent = `ML spam probability: ${Math.round(Number(response.ml_score) * 100)}%`;
+              content.appendChild(scoreEl);
+
+              if (Array.isArray(response.top_terms) && response.top_terms.length > 0) {
+                const termsEl = document.createElement("div");
+                termsEl.textContent = `Key terms: ${response.top_terms.join(", ")}`;
+                content.appendChild(termsEl);
+              }
+            }
+          } else {
+            showWarningBanner(flaggedLinks, risk, response);
+          }
+        }
+      }
+    );
+  }
+
   function runGenericExtraction() {
     const visibleText = document.body ? document.body.innerText.trim() : "";
     const { links, flaggedLinks } = analyzeAnchors(document);
@@ -113,6 +167,7 @@
       : { score: 0, level: "Low", reasons: [], tips: [] };
 
     showWarningBanner(flaggedLinks, risk);
+    analyzeText(visibleText, flaggedLinks, risk);
 
     sendPageData({
       url: window.location.href,
@@ -159,6 +214,7 @@
         : { score: 0, level: "Low", reasons: [], tips: [] };
 
       showWarningBanner(flaggedLinks, risk);
+      analyzeText(visibleText, flaggedLinks, risk);
 
       sendPageData({
         url: window.location.href,
