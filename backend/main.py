@@ -53,7 +53,12 @@ def analyze(request: AnalyzeRequest):
             contributions.append((contribution, str(feature_names[index])))
 
     contributions.sort(key=lambda item: item[0], reverse=True)
-    top_terms = [term for _, term in contributions[:5]]
+    excluded_terms = {"http", "https", "www", "com", "org", "net", "html", "php"}
+    top_terms = [
+        term
+        for _, term in contributions
+        if len(term) >= 3 and not term.isdigit() and term.lower() not in excluded_terms
+    ][:5]
 
     return {
         "ml_score": ml_score,
