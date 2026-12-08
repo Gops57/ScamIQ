@@ -10,6 +10,11 @@ try:
 except ImportError:
     from regional import detect_script, regional_hits
 
+try:
+    from .threat_intel import check_urls
+except ImportError:
+    from threat_intel import check_urls
+
 
 BASE_DIR = Path(__file__).parent
 TFIDF_PATH = BASE_DIR / "model" / "tfidf.joblib"
@@ -21,6 +26,10 @@ logreg_model = joblib.load(LOGREG_PATH)
 
 class AnalyzeRequest(BaseModel):
     text: str
+
+
+class ThreatIntelRequest(BaseModel):
+    urls: list[str]
 
 
 app = FastAPI()
@@ -77,3 +86,8 @@ def analyze(request: AnalyzeRequest):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.post("/threat-intel")
+def threat_intel(request: ThreatIntelRequest):
+    return {"results": check_urls(request.urls)}
