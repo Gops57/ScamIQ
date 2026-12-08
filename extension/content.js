@@ -33,10 +33,28 @@
     scoreEl.textContent = `ML spam probability: ${Math.round(Number(mlResult.ml_score) * 100)}%`;
     content.insertBefore(scoreEl, headerRow.nextSibling);
 
+    let insertAfter = scoreEl;
     if (Array.isArray(mlResult.top_terms) && mlResult.top_terms.length > 0) {
       const termsEl = document.createElement("div");
       termsEl.textContent = `Key terms: ${mlResult.top_terms.join(", ")}`;
-      content.insertBefore(termsEl, scoreEl.nextSibling);
+      content.insertBefore(termsEl, insertAfter.nextSibling);
+      insertAfter = termsEl;
+    }
+
+    if (Array.isArray(mlResult.regional_hits)) {
+      const matchedPhrases = mlResult.regional_hits.filter(
+        (phrase) => typeof phrase === "string"
+      );
+      const regionalEl = document.createElement("div");
+      regionalEl.textContent = `Regional scam phrases: ${matchedPhrases.length}`;
+      content.insertBefore(regionalEl, insertAfter.nextSibling);
+      insertAfter = regionalEl;
+
+      if (matchedPhrases.length > 0) {
+        const phrasesEl = document.createElement("div");
+        phrasesEl.textContent = `Matched phrases: ${matchedPhrases.slice(0, 3).join(", ")}`;
+        content.insertBefore(phrasesEl, insertAfter.nextSibling);
+      }
     }
   }
 
@@ -148,9 +166,17 @@
           return;
         }
         if (response && !response.error && Object.prototype.hasOwnProperty.call(response, "ml_score")) {
+          const regionalHits = Array.isArray(response.regional_hits)
+            ? response.regional_hits.filter((phrase) => typeof phrase === "string")
+            : [];
+          const regionalPoints = Math.min(20, 10 * regionalHits.length);
           const finalScore = Math.min(
             100,
-            Math.round(risk.score * 0.6 + Number(response.ml_score) * 100 * 0.4)
+            Math.round(
+              risk.score * 0.6 +
+              Number(response.ml_score) * 100 * 0.4 +
+              regionalPoints
+            )
           );
           const finalLevel = finalScore >= 60 ? "High" : finalScore >= 30 ? "Medium" : "Low";
           const finalRisk = { ...risk, score: finalScore, level: finalLevel };
